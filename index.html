@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Claude-man</title>
+<meta name="description" content="An original maze-chase arcade game with a Retro theme and a Claude theme. Plays in any browser, on phone or desktop.">
+<meta name="theme-color" content="#05060f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-10 -10 20 20'%3E%3Cg stroke='%23d97757' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M0 0L0-8M0 0L6-5M0 0L8 1M0 0L5 6M0 0L-1 8M0 0L-6 5M0 0L-8-1M0 0L-5-6'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root { --bg:#05060f; --fg:#e8ecff; --accent:#ffb300; --muted:#8a90b8; --btn:#161b46; --card:rgba(5,6,15,.86); }
+  body.claude { --bg:#1a1915; --fg:#f0eee6; --accent:#d97757; --muted:#a8a294; --btn:#2e2b26; --card:rgba(26,25,21,.88); }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; overscroll-behavior:none; }
+  body { display:flex; flex-direction:column; align-items:center; min-height:100vh; min-height:100dvh;
+    padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom); touch-action:none; user-select:none; -webkit-user-select:none; }
+  header { width:100%; max-width:600px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0 4px; }
+  h1 { font-size:clamp(15px,4.4vw,22px); margin:0; letter-spacing:1px; color:var(--accent); white-space:nowrap; }
+  .btns { display:flex; gap:6px; }
+  button { font:inherit; font-size:13px; color:var(--fg); background:var(--btn); border:1px solid rgba(255,255,255,.16);
+    border-radius:8px; padding:6px 10px; cursor:pointer; touch-action:manipulation; }
+  button:hover { border-color:var(--accent); }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #hud { width:100%; max-width:600px; display:flex; justify-content:space-between; font-size:14px; color:var(--muted); padding:2px 2px 6px; }
+  #hud b { color:var(--fg); font-size:16px; margin-left:6px; }
+  #stage { position:relative; }
+  canvas { display:block; }
+  #overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:12px; }
+  #overlay.show { display:flex; }
+  .card { background:var(--card); border:1px solid rgba(255,255,255,.14); border-radius:14px; padding:18px 20px; text-align:center; max-width:92%; }
+  .card h2 { margin:0 0 8px; color:var(--accent); font-size:clamp(20px,6vw,30px); letter-spacing:2px; }
+  .card p { margin:8px 0; line-height:1.45; font-size:14px; }
+  .card .hint { color:var(--muted); font-size:12px; }
+  .card .big { font-size:22px; }
+  .card button.primary { background:var(--accent); color:#111; font-weight:bold; font-size:16px; padding:10px 26px; margin-top:6px; border:none; }
+  .card ol { text-align:left; margin:6px auto; padding-left:24px; font-size:13px; color:var(--muted); display:inline-block; }
+  #dpad { display:none; grid-template-columns:repeat(3,64px); grid-template-rows:repeat(2,50px); gap:6px; margin-top:10px; }
+  #dpad button { font-size:20px; padding:0; }
+  #dpad [data-dir=up] { grid-column:2; grid-row:1; }
+  #dpad [data-dir=left] { grid-column:1; grid-row:2; }
+  #dpad [data-dir=down] { grid-column:2; grid-row:2; }
+  #dpad [data-dir=right] { grid-column:3; grid-row:2; }
+  @media (pointer:coarse) { #dpad { display:grid; } }
+  @media (max-width:420px) { button { font-size:12px; padding:6px 8px; } .btns { gap:4px; } }
+  footer { font-size:11px; color:var(--muted); padding:8px 0 6px; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CLAUDE-MAN</h1>
+  <div class="btns">
+    <button id="themeBtn" title="Switch theme (T)">Retro</button>
+    <button id="soundBtn" title="Sound on or off (M)">Sound</button>
+    <button id="pauseBtn" title="Pause (P)">Pause</button>
+  </div>
+</header>
+<div id="hud"><span>SCORE<b id="score">0</b></span><span>BEST<b id="best">0</b></span></div>
+<div id="stage">
+  <canvas id="game" aria-label="Game board"></canvas>
+  <div id="overlay"></div>
+</div>
+<div id="dpad" aria-label="Direction pad">
+  <button data-dir="up" aria-label="Up">&#9650;</button>
+  <button data-dir="left" aria-label="Left">&#9664;</button>
+  <button data-dir="down" aria-label="Down">&#9660;</button>
+  <button data-dir="right" aria-label="Right">&#9654;</button>
+</div>
+<footer>An original maze-chase game built with Claude. Fan-made, not affiliated with Anthropic.</footer>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- Maze (original layout) ----------
+   # wall   . dot   o power pellet   - ghost door   G ghost house   space: empty floor */
+const MAZE = [
+  '###################',
+  '#........#........#',
+  '#o##.###.#.###.##o#',
+  '#.................#',
+  '#.##.#.#####.#.##.#',
+  '#....#...#...#....#',
+  '####.###.#.###.####',
+  '####.#.......#.####',
+  '####.#.##-##.#.####',
+  '    ...#GGG#...    ',
+  '####.#.#####.#.####',
+  '####.#.......#.####',
+  '####.#.#####.#.####',
+  '#........#........#',
+  '#.##.###.#.###.##.#',
+  '#o.#.....P.....#.o#',
+  '##.#.#.#####.#.#.##',
+  '#....#...#...#....#',
+  '#.######.#.######.#',
+  '#.................#',
+  '###################'
+];
+const COLS = 19, ROWS = 21, HUD_ROWS = 1.4;
+const DOOR = { x: 9, y: 7 };          // tile just outside the ghost-house door
+const BONUS_TILE = { x: 9, y: 11 };
+const MODES = [7, 20, 7, 20, 5, 20, 5, Infinity];   // scatter, chase, scatter, ... (seconds)
+const EPS = 1e-6;
+
+const DIRS = [ { x: 0, y: -1 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 0 } ]; // up, left, down, right
+const [UP, LEFT, DOWN, RIGHT] = DIRS;
+const NONE = { x: 0, y: 0 };
+const opposite = d => DIRS[(DIRS.indexOf(d) + 2) % 4];
+const mod = (n, m) => ((n % m) + m) % m;
+
+/* ---------- Themes ---------- */
+const THEMES = {
+  retro: {
+    label: 'Retro', bg: '#05060f', wallFill: '#090d33', wallLine: '#3d6bff', glow: '#2a55ff', door: '#ff8fd0',
+    pellet: '#ffd9b8', power: '#ffd9b8', hero: '#a6ff3d', heroDetail: '#10260a',
+    ghosts: ['#ff3b5c', '#b26bff', '#2ff0c0', '#4db8ff'],
+    fright: '#2836ff', frightFace: '#ffd9b8', flash: '#f4f4ff', flashFace: '#ff3b5c',
+    text: '#e8ecff', ready: '#ffb300', popup: '#7ff3ff'
+  },
+  claude: {
+    label: 'Claude', bg: '#1a1915', wallFill: '#23211d', wallLine: '#d97757', glow: '#c2603c', door: '#f0eee6',
+    pellet: '#e8e2d4', power: '#f2b38f', hero: '#f0eee6', heroDetail: '#d97757',
+    ghosts: ['#e0825f', '#7fb2e5', '#a3c46c', '#d58bd8'],
+    fright: '#55627f', frightFace: '#f0eee6', flash: '#f0eee6', flashFace: '#d97757',
+    text: '#f0eee6', ready: '#f2b38f', popup: '#f2b38f'
+  }
+};
+
+/* ---------- Score storage ----------
+   The game only talks to this interface. To add a global leaderboard later,
+   write a RemoteScoreStore with the same three async methods (for example backed
+   by Firebase) and swap it in below. Nothing else needs to change. */
+class LocalScoreStore {
+  constructor(key) { this.key = key; }
+  _load() { try { return JSON.parse(localStorage.getItem(this.key)) || []; } catch { return []; } }
+  async getBest() { const s = this._load(); return s.length ? s[0].score : 0; }
+  async top(n = 5) { return this._load().slice(0, n); }
+  async submit(entry) {
+    const list = this._load();
+    const rec = { score: entry.score, level: entry.level, theme: entry.theme, date: new Date().toISOString().slice(0, 10) };
+    list.push(rec);
+    list.sort((a, b) => b.score - a.score);
+    const trimmed = list.slice(0, 10);
+    try { localStorage.setItem(this.key, JSON.stringify(trimmed)); } catch {}
+    return { rank: trimmed.indexOf(rec) + 1, best: trimmed[0].score };
+  }
+}
+const scoreStore = new LocalScoreStore('claudeman.scores.v1');
+
+/* ---------- Sound (synthesised, no files) ---------- */
+const Sound = {
+  ctx: null, master: null, flip: false,
+  muted: localStorage.getItem('claudeman.muted') === '1',
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.35;
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  tone(f, d, { type = 'square', v = 0.12, to = null, at = 0 } = {}) {
+    if (this.muted || !this.ctx) return;
+    const t0 = this.ctx.currentTime + at;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f, t0);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t0 + d);
+    g.gain.setValueAtTime(v, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + d);
+    o.connect(g); g.connect(this.master);
+    o.start(t0); o.stop(t0 + d + 0.02);
+  },
+  dot() { this.flip = !this.flip; this.flip ? this.tone(420, 0.06, { type: 'triangle', to: 640, v: 0.14 }) : this.tone(640, 0.06, { type: 'triangle', to: 420, v: 0.14 }); },
+  power() { this.tone(220, 0.35, { type: 'sawtooth', to: 880, v: 0.07 }); },
+  frightTick() { this.flip = !this.flip; this.tone(this.flip ? 170 : 230, 0.12, { type: 'triangle', to: 300, v: 0.06 }); },
+  ghost() { this.tone(300, 0.35, { to: 1400, v: 0.09 }); },
+  bonus() { this.tone(880, 0.08, { v: 0.1 }); this.tone(1320, 0.14, { v: 0.1, at: 0.08 }); },
+  extraLife() { [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.12, { v: 0.09, at: i * 0.1 })); },
+  death() {
+    for (let i = 0; i < 8; i++) this.tone(720 - i * 70, 0.12, { at: i * 0.12, to: 520 - i * 55, v: 0.09 });
+    this.tone(130, 0.35, { at: 1.0, to: 55, v: 0.1 });
+  },
+  start() {
+    const notes = [523, 659, 784, 1047, 880, 784, 880, 1047, 1319];
+    notes.forEach((f, i) => this.tone(f, 0.16, { v: 0.09, at: i * 0.15 }));
+    this.tone(262, 1.3, { type: 'triangle', v: 0.08 });
+  },
+  levelClear() { [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.12, { v: 0.08, at: i * 0.09 })); }
+};
+
+/* ---------- DOM ---------- */
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
+const stage = $('stage'), overlay = $('overlay');
+let T = 20, dpr = 1;
+let themeKey = new URLSearchParams(location.search).get('theme') || localStorage.getItem('claudeman.theme') || 'retro';
+if (!THEMES[themeKey]) themeKey = 'retro';
+let theme = THEMES[themeKey];
+let mazeImg = null, mazeFlashImg = null;
+
+/* ---------- Game state ---------- */
+const G = {
+  state: 'title', prevState: null, level: 1, score: 0, best: 0, lives: 3, extraLifeGiven: false,
+  grid: null, dots: 0, totalDots: 0, eaten: 0,
+  t: 0, stateTime: 0, roundTime: 0, readyTime: 2,
+  modeIdx: 0, modeTime: 0, frightTime: 0, chain: 0, freeze: 0, tick: 0,
+  bonus: null, popups: []
+};
+let player, ghosts;
+
+function speeds() {
+  const L = G.level - 1;
+  return { player: Math.min(6.4 + 0.35 * L, 8.4), ghost: Math.min(5.9 + 0.42 * L, 8.6) };
+}
+const frightDuration = () => Math.max(1.5, 7 - (G.level - 1) * 0.75);
+
+function tileAt(c, r) { if (r < 0 || r >= ROWS) return '#'; return G.grid[r][mod(c, COLS)]; }
+function open(c, r) { const ch = tileAt(c, r); return ch !== '#' && ch !== '-' && ch !== 'G'; }
+
+function loadLevel() {
+  G.grid = MAZE.map(row => row.replace('P', ' ').split(''));
+  G.dots = 0;
+  for (const row of G.grid) for (const ch of row) if (ch === '.' || ch === 'o') G.dots++;
+  G.totalDots = G.dots; G.eaten = 0; G.bonus = null;
+}
+
+function makeGhost(idx, x, y, state, scatter) {
+  return { idx, x, y, homeX: x, dir: state === 'active' ? LEFT : UP, state, fright: false, reverse: false, releaseAt: 0, scatter };
+}
+
+function resetActors() {
+  player = { x: 9, y: 15, dir: LEFT, nextDir: LEFT, lastDir: LEFT, anim: 0 };
+  ghosts = [
+    makeGhost(0, 9, 7, 'active', { x: COLS - 2, y: -3 }),
+    makeGhost(1, 9, 9, 'house', { x: 1, y: -3 }),
+    makeGhost(2, 8, 9, 'house', { x: COLS - 1, y: ROWS + 1 }),
+    makeGhost(3, 10, 9, 'house', { x: 0, y: ROWS + 1 })
+  ];
+  const k = Math.max(0.35, 1 - 0.15 * (G.level - 1));
+  [0, 1, 4, 7].forEach((s, i) => ghosts[i].releaseAt = s * k);
+}
+
+function startRound(readyTime = 2) {
+  resetActors();
+  G.modeIdx = 0; G.modeTime = 0; G.frightTime = 0; G.chain = 0; G.freeze = 0;
+  G.roundTime = 0; G.popups = []; G.bonus = null;
+  setState('ready'); G.readyTime = readyTime;
+}
+
+function newGame() {
+  G.level = 1; G.score = 0; G.lives = 3; G.extraLifeGiven = false;
+  loadLevel(); updateHud();
+  hideOverlay();
+  Sound.start();
+  startRound(2.4);
+}
+
+function setState(s) { G.state = s; G.stateTime = 0; }
+
+function addScore(n) {
+  G.score += n;
+  if (!G.extraLifeGiven && G.score >= 10000) { G.extraLifeGiven = true; G.lives++; Sound.extraLife(); }
+  updateHud();
+}
+
+function updateHud() {
+  $('score').textContent = G.score;
+  $('best').textContent = Math.max(G.best, G.score);
+}
+
+/* ---------- Movement ---------- */
+function distToNext(e) {
+  const p = e.dir.x ? e.x : e.y, s = e.dir.x || e.dir.y;
+  return s > 0 ? Math.ceil(p - EPS) - p : p - Math.floor(p + EPS);
+}
+
+// Moves an entity along the grid; onCenter runs at every tile centre and may turn it.
+// onCenter returns true to stop the move for this frame.
+function advance(e, dist, onCenter) {
+  let guard = 0;
+  while (dist > EPS && guard++ < 12) {
+    if (e.dir === NONE) return;
+    let d = distToNext(e);
+    if (d < EPS) {
+      e.x = Math.round(e.x); e.y = Math.round(e.y);
+      if (onCenter(e)) return;
+      if (e.dir === NONE) return;
+      d = 1;
+    }
+    const m = Math.min(dist, d);
+    e.x += e.dir.x * m; e.y += e.dir.y * m; dist -= m;
+    if (e === player) player.anim += m;
+    if (e.x < -0.5) e.x += COLS;
+    if (e.x > COLS - 0.5) e.x -= COLS;
+  }
+}
+
+function playerCenter(p) {
+  const c = Math.round(p.x), r = Math.round(p.y);
+  if (p.nextDir && open(c + p.nextDir.x, r + p.nextDir.y)) p.dir = p.nextDir;
+  else if (!open(c + p.dir.x, r + p.dir.y)) p.dir = NONE;
+  if (p.dir !== NONE) p.lastDir = p.dir;
+  return false;
+}
+
+function movePlayer(dt) {
+  const p = player;
+  const sp = speeds().player * (G.frightTime > 0 ? 1.08 : 1);
+  if (p.dir !== NONE && p.nextDir.x === -p.dir.x && p.nextDir.y === -p.dir.y) { p.dir = p.nextDir; p.lastDir = p.dir; }
+  if (p.dir === NONE) {
+    const c = Math.round(p.x), r = Math.round(p.y);
+    if (open(c + p.nextDir.x, r + p.nextDir.y)) { p.dir = p.nextDir; p.lastDir = p.dir; } else return;
+  }
+  advance(p, sp * dt, playerCenter);
+}
+
+function ghostTarget(g) {
+  if (g.state === 'eaten') return DOOR;
+  const pc = Math.round(player.x), pr = Math.round(player.y);
+  const pd = player.dir === NONE ? player.lastDir : player.dir;
+  const scatter = G.modeIdx % 2 === 0;
+  if (g.idx === 0 && G.dots < 20) return { x: pc, y: pr };   // the leader gets restless near the end
+  if (scatter) return g.scatter;
+  switch (g.idx) {
+    case 0: return { x: pc, y: pr };                                   // chaser: goes straight for you
+    case 1: return { x: pc + pd.x * 4, y: pr + pd.y * 4 };             // ambusher: aims ahead of you
+    case 2: {                                                          // flanker: works with the chaser
+      const px = pc + pd.x * 2, py = pr + pd.y * 2, a = ghosts[0];
+      return { x: 2 * px - Math.round(a.x), y: 2 * py - Math.round(a.y) };
+    }
+    default: {                                                         // shy one: backs off when close
+      const dx = g.x - player.x, dy = g.y - player.y;
+      return dx * dx + dy * dy > 64 ? { x: pc, y: pr } : g.scatter;
+    }
+  }
+}
+
+function ghostCenter(g) {
+  const c = mod(Math.round(g.x), COLS), r = Math.round(g.y);
+  if (g.state === 'eaten' && c === DOOR.x && r === DOOR.y) {
+    g.x = DOOR.x; g.y = DOOR.y; g.state = 'entering'; g.dir = DOWN; return true;
+  }
+  const rev = opposite(g.dir);
+  const opts = DIRS.filter(d => d !== rev && open(c + d.x, r + d.y));
+  if (!opts.length) { g.dir = rev; return false; }
+  if (g.fright) { g.dir = opts[Math.floor(Math.random() * opts.length)]; return false; }
+  const t = ghostTarget(g);
+  let best = opts[0], bd = Infinity;
+  for (const d of opts) {
+    const dd = (c + d.x - t.x) ** 2 + (r + d.y - t.y) ** 2;
+    if (dd < bd - 1e-9) { bd = dd; best = d; }
+  }
+  g.dir = best;
+  return false;
+}
+
+function ghostSpeed(g) {
+  const base = speeds().ghost;
+  if (g.state === 'eaten') return 13;
+  if (Math.round(g.y) === 9 && (g.x < 4 || g.x > 14)) return base * 0.5;
+  if (g.fright) return base * 0.55;
+  if (g.idx === 0 && G.dots < 20) return base * 1.1;
+  return base;
+}
+
+function moveToward(g, axis, target, step) {
+  const diff = target - g[axis];
+  g[axis] += Math.sign(diff) * Math.min(step, Math.abs(diff));
+  return Math.abs(target - g[axis]) < EPS;
+}
+
+function updateGhost(g, dt) {
+  switch (g.state) {
+    case 'house':
+      if (G.roundTime >= g.releaseAt) g.state = 'leaving';
+      break;
+    case 'leaving': {
+      const step = 3.5 * dt;
+      if (Math.abs(g.x - DOOR.x) > EPS) { g.dir = g.x < DOOR.x ? RIGHT : LEFT; moveToward(g, 'x', DOOR.x, step); }
+      else { g.dir = UP; if (moveToward(g, 'y', DOOR.y, step)) { g.x = DOOR.x; g.y = DOOR.y; g.state = 'active'; g.dir = LEFT; } }
+      break;
+    }
+    case 'entering': {
+      const step = 8 * dt;
+      if (g.y < 9 - EPS) { g.dir = DOWN; moveToward(g, 'y', 9, step); }
+      else if (Math.abs(g.x - g.homeX) > EPS) { g.dir = g.x < g.homeX ? RIGHT : LEFT; moveToward(g, 'x', g.homeX, step); }
+      else { g.state = 'leaving'; g.fright = false; }
+      break;
+    }
+    default:
+      if (g.reverse) { g.reverse = false; if (g.state === 'active') g.dir = opposite(g.dir); }
+      advance(g, ghostSpeed(g) * dt, ghostCenter);
+  }
+}
+
+/* ---------- Game events ---------- */
+function eatAtPlayer() {
+  const c = mod(Math.round(player.x), COLS), r = Math.round(player.y);
+  const ch = G.grid[r] && G.grid[r][c];
+  if (ch === '.' || ch === 'o') {
+    G.grid[r][c] = ' ';
+    G.dots--; G.eaten++;
+    if (ch === '.') { addScore(10); Sound.dot(); }
+    else { addScore(50); powerUp(); }
+    const a = Math.floor(G.totalDots * 0.35), b = Math.floor(G.totalDots * 0.7);
+    if ((G.eaten === a || G.eaten === b) && !G.bonus) {
+      const pts = [100, 300, 500, 700, 1000, 2000, 3000, 5000][Math.min(G.level - 1, 7)];
+      G.bonus = { ...BONUS_TILE, life: 9.5, pts };
+    }
+  }
+  if (G.bonus && c === G.bonus.x && r === G.bonus.y) {
+    addScore(G.bonus.pts); popup(G.bonus.x, G.bonus.y, G.bonus.pts); Sound.bonus(); G.bonus = null;
+  }
+}
+
+function powerUp() {
+  Sound.power();
+  G.frightTime = frightDuration(); G.chain = 0; G.tick = 0;
+  for (const g of ghosts) {
+    if (g.state === 'active') { g.fright = true; g.reverse = true; }
+    else if (g.state === 'house' || g.state === 'leaving') g.fright = true;
+  }
+}
+
+function popup(x, y, text) { G.popups.push({ x, y, text: String(text), life: 1.2 }); }
+
+function checkCollisions() {
+  for (const g of ghosts) {
+    if (g.state !== 'active') continue;
+    let dx = player.x - g.x; const dy = player.y - g.y;
+    if (dx > COLS / 2) dx -= COLS; if (dx < -COLS / 2) dx += COLS;
+    if (dx * dx + dy * dy < 0.36) {
+      if (g.fright) {
+        const pts = 200 * 2 ** G.chain; G.chain++;
+        addScore(pts); popup(g.x, g.y, pts); Sound.ghost();
+        g.state = 'eaten'; g.fright = false; G.freeze = 0.45;
+      } else {
+        Sound.death(); setState('dying'); return;
+      }
+    }
+  }
+}
+
+async function gameOver() {
+  setState('gameover');
+  const isBest = G.score > G.best;
+  await scoreStore.submit({ score: G.score, level: G.level, theme: themeKey });
+  G.best = await scoreStore.getBest();
+  updateHud();
+  const top = await scoreStore.top(5);
+  const rows = top.map(s => `<li>${s.score} &middot; level ${s.level} &middot; ${s.theme === 'claude' ? 'Claude' : 'Retro'} &middot; ${s.date}</li>`).join('');
+  showOverlay(`<h2>GAME OVER</h2>
+    <p class="big">${G.score}${isBest && G.score > 0 ? ' &middot; new best!' : ''}</p>
+    ${rows ? `<p class="hint">Your top scores on this device</p><ol>${rows}</ol>` : ''}
+    <div><button class="primary" data-act="play">Play again</button></div>
+    <p class="hint">Enter or Space also starts</p>`);
+}
+
+/* ---------- Update ---------- */
+function update(dt) {
+  G.t += dt; G.stateTime += dt;
+  for (const p of G.popups) p.life -= dt;
+  G.popups = G.popups.filter(p => p.life > 0);
+
+  switch (G.state) {
+    case 'ready':
+      if (G.stateTime >= G.readyTime) setState('playing');
+      break;
+    case 'playing':
+      if (G.freeze > 0) { G.freeze -= dt; break; }
+      step(dt);
+      break;
+    case 'dying':
+      if (G.stateTime >= 1.8) {
+        G.lives--;
+        if (G.lives <= 0) gameOver(); else startRound();
+      }
+      break;
+    case 'levelclear':
+      if (G.stateTime >= 2.2) { G.level++; loadLevel(); startRound(); }
+      break;
+  }
+}
+
+function step(dt) {
+  G.roundTime += dt;
+  if (G.frightTime > 0) {
+    G.frightTime -= dt;
+    G.tick -= dt;
+    if (G.tick <= 0) { Sound.frightTick(); G.tick = 0.22; }
+    if (G.frightTime <= 0) for (const g of ghosts) g.fright = false;
+  } else {
+    G.modeTime += dt;
+    if (G.modeTime >= MODES[G.modeIdx]) {
+      G.modeIdx++; G.modeTime = 0;
+      for (const g of ghosts) if (g.state === 'active') g.reverse = true;
+    }
+  }
+  if (G.bonus) { G.bonus.life -= dt; if (G.bonus.life <= 0) G.bonus = null; }
+
+  movePlayer(dt);
+  eatAtPlayer();
+  if (G.dots === 0) { Sound.levelClear(); setState('levelclear'); return; }
+  checkCollisions();
+  if (G.state !== 'playing') return;
+  for (const g of ghosts) updateGhost(g, dt);
+  checkCollisions();
+}
+
+/* ---------- Rendering ---------- */
+function roundRectPath(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+function renderMaze(line, fill, glow) {
+  const W = Math.round(COLS * T * dpr), H = Math.round(ROWS * T * dpr);
+  const base = document.createElement('canvas'); base.width = W; base.height = H;
+  const b = base.getContext('2d');
+  b.setTransform(W / COLS, 0, 0, H / ROWS, 0, 0);
+  const wall = (c, r) => r < 0 || r >= ROWS || c < 0 || c >= COLS || MAZE[r][c] === '#';
+  const w = 0.14, o = 0.02;
+  b.fillStyle = line;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (wall(c, r)) b.fillRect(c, r, 1, 1);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    if (!wall(c, r)) continue;
+    const up = wall(c, r - 1), dn = wall(c, r + 1), lf = wall(c - 1, r), rt = wall(c + 1, r);
+    const x0 = c + (lf ? -o : w), x1 = c + 1 + (rt ? o : -w), y0 = r + (up ? -o : w), y1 = r + 1 + (dn ? o : -w);
+    b.fillStyle = fill; b.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+  b.fillStyle = line;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    if (!wall(c, r)) continue;
+    const up = wall(c, r - 1), dn = wall(c, r + 1), lf = wall(c - 1, r), rt = wall(c + 1, r);
+    if (up && lf && !wall(c - 1, r - 1)) b.fillRect(c, r, w, w);
+    if (up && rt && !wall(c + 1, r - 1)) b.fillRect(c + 1 - w, r, w, w);
+    if (dn && lf && !wall(c - 1, r + 1)) b.fillRect(c, r + 1 - w, w, w);
+    if (dn && rt && !wall(c + 1, r + 1)) b.fillRect(c + 1 - w, r + 1 - w, w, w);
+  }
+  b.fillStyle = theme.door; b.fillRect(9, 8.42, 1, 0.16);
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const oc = out.getContext('2d');
+  oc.shadowColor = glow; oc.shadowBlur = T * dpr * 0.45;
+  oc.drawImage(base, 0, 0);
+  oc.shadowBlur = 0;
+  oc.drawImage(base, 0, 0);
+  return out;
+}
+
+function buildMaze() {
+  mazeImg = renderMaze(theme.wallLine, theme.wallFill, theme.glow);
+  mazeFlashImg = renderMaze('#ffffff', theme.wallFill, '#ffffff');
+}
+
+function dirAngle(d) { return d === LEFT ? Math.PI : d === UP ? -Math.PI / 2 : d === DOWN ? Math.PI / 2 : 0; }
+
+// Retro hero: round chomper with one eye
+function drawRetroHero(x, y, dir, mouth, scale = 1) {
+  ctx.save();
+  ctx.translate(x + 0.5, y + 0.5);
+  ctx.scale(scale, scale);
+  if (dir === LEFT) ctx.scale(-1, 1); else ctx.rotate(dirAngle(dir));
+  ctx.fillStyle = theme.hero;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 0.45, mouth * Math.PI, (2 - mouth) * Math.PI);
+  ctx.closePath();
+  ctx.fill();
+  if (mouth < 0.7) {
+    ctx.fillStyle = theme.heroDetail;
+    ctx.beginPath(); ctx.arc(0.04, -0.24, 0.065, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Claude hero: a chat bubble that chomps, with typing dots
+function drawBubbleHero(x, y, dir, mouth, scale = 1) {
+  ctx.save();
+  ctx.translate(x + 0.5, y + 0.5);
+  ctx.scale(scale, scale);
+  const a = dirAngle(dir === NONE ? RIGHT : dir);
+  ctx.beginPath();
+  ctx.rect(-1, -1, 2, 2);
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 1.2, a - mouth * Math.PI, a + mouth * Math.PI);
+  ctx.closePath();
+  ctx.clip('evenodd');
+  ctx.fillStyle = theme.hero;
+  roundRectPath(ctx, -0.43, -0.4, 0.86, 0.7, 0.22);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-0.26, 0.24); ctx.lineTo(-0.38, 0.47); ctx.lineTo(-0.04, 0.29); ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = theme.heroDetail;
+  for (let i = 0; i < 3; i++) {
+    const bob = Math.sin(G.t * 9 - i * 0.9) * 0.04;
+    ctx.beginPath(); ctx.arc(-0.18 + i * 0.18, -0.05 + bob, 0.055, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHero(x, y, dir, mouth, scale) {
+  if (themeKey === 'claude') drawBubbleHero(x, y, dir, Math.min(mouth, 0.5), scale);
+  else drawRetroHero(x, y, dir, mouth, scale);
+}
+
+function drawEyes(dir, spread = 0.15, yOff = -0.08, r = 0.12, pupil = '#1a2bff') {
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(s * spread, yOff, r * 0.85, r, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = pupil;
+    ctx.beginPath(); ctx.arc(s * spread + dir.x * r * 0.45, yOff + dir.y * r * 0.45, r * 0.5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawScaredFace(color, yOff = -0.06) {
+  ctx.fillStyle = color;
+  ctx.fillRect(-0.18, yOff - 0.05, 0.1, 0.1);
+  ctx.fillRect(0.08, yOff - 0.05, 0.1, 0.1);
+  ctx.strokeStyle = color; ctx.lineWidth = 0.05; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) { const px = -0.24 + i * 0.08, py = yOff + 0.2 + (i % 2 ? -0.05 : 0.03); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+  ctx.stroke();
+}
+
+// Retro ghost: domed body with a wobbling skirt
+function drawRetroGhost(g, mode, eyesOnly) {
+  if (!eyesOnly) {
+    ctx.fillStyle = mode === 'fright' ? theme.fright : mode === 'flash' ? theme.flash : theme.ghosts[g.idx];
+    ctx.beginPath();
+    ctx.arc(0, -0.04, 0.43, Math.PI, 0);
+    ctx.lineTo(0.43, 0.42);
+    const n = 8, phase = Math.floor(G.t * 8) % 2;
+    for (let k = 1; k <= n; k++) {
+      const px = 0.43 - k * (0.86 / n);
+      const py = k % 2 === 1 ? (phase ? 0.28 : 0.33) : 0.44;
+      ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (!eyesOnly && mode !== 'normal') drawScaredFace(mode === 'fright' ? theme.frightFace : theme.flashFace);
+  else drawEyes(g.dir);
+}
+
+// Claude ghost: an original radiating spark with eyes
+const RAYS = [0.47, 0.37, 0.44, 0.33, 0.47, 0.4, 0.35, 0.45, 0.38, 0.43, 0.34];
+function drawSparkGhost(g, mode, eyesOnly) {
+  if (!eyesOnly) {
+    const color = mode === 'fright' ? theme.fright : mode === 'flash' ? theme.flash : theme.ghosts[g.idx];
+    const rot = g.idx * 0.7 + G.t * (mode === 'normal' ? 0.5 : 1.6);
+    ctx.strokeStyle = color; ctx.fillStyle = color;
+    ctx.lineCap = 'round'; ctx.lineWidth = 0.13;
+    ctx.beginPath();
+    RAYS.forEach((len, i) => {
+      const a = rot + i * Math.PI * 2 / RAYS.length;
+      const l = len * (1 + 0.07 * Math.sin(G.t * 7 + i * 1.7));
+      ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * l, Math.sin(a) * l);
+    });
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 0.21, 0, Math.PI * 2); ctx.fill();
+  }
+  if (!eyesOnly && mode !== 'normal') drawScaredFace(mode === 'fright' ? theme.frightFace : theme.flashFace, -0.04);
+  else drawEyes(g.dir, 0.1, -0.02, 0.095, '#1a1915');
+}
+
+function drawGhost(g) {
+  const eyesOnly = g.state === 'eaten' || g.state === 'entering';
+  let mode = 'normal';
+  if (!eyesOnly && g.fright) mode = G.frightTime < 2 && Math.floor(G.frightTime * 5) % 2 === 0 ? 'flash' : 'fright';
+  const bob = g.state === 'house' ? Math.sin(G.t * 6 + g.idx * 2) * 0.12 : 0;
+  ctx.save();
+  ctx.translate(g.x + 0.5, g.y + 0.5 + bob);
+  if (themeKey === 'claude') drawSparkGhost(g, mode, eyesOnly); else drawRetroGhost(g, mode, eyesOnly);
+  ctx.restore();
+}
+
+function drawSpark4(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 - Math.PI / 2, rr = i % 2 ? r * 0.32 : r;
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath(); ctx.fill();
+}
+
+function drawDots() {
+  const pulse = 0.8 + 0.2 * Math.sin(G.t * 8);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const ch = G.grid[r][c];
+    if (ch === '.') {
+      ctx.fillStyle = theme.pellet;
+      ctx.beginPath(); ctx.arc(c + 0.5, r + 0.5, 0.09, 0, Math.PI * 2); ctx.fill();
+    } else if (ch === 'o') {
+      if (themeKey === 'claude') drawSpark4(c + 0.5, r + 0.5, 0.36 * pulse, theme.power);
+      else { ctx.fillStyle = theme.power; ctx.beginPath(); ctx.arc(c + 0.5, r + 0.5, 0.27 * pulse, 0, Math.PI * 2); ctx.fill(); }
+    }
+  }
+}
+
+function drawBonus(b) {
+  const x = b.x + 0.5, y = b.y + 0.5;
+  ctx.save(); ctx.translate(x, y);
+  if (themeKey === 'claude') {        // idea bulb
+    ctx.fillStyle = '#ffd36b';
+    ctx.beginPath(); ctx.arc(0, -0.08, 0.26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#b9b2a2'; ctx.fillRect(-0.12, 0.14, 0.24, 0.1); ctx.fillRect(-0.09, 0.26, 0.18, 0.08);
+    ctx.strokeStyle = '#ffd36b'; ctx.lineWidth = 0.05; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) { const a = -Math.PI + i * Math.PI / 4; ctx.moveTo(Math.cos(a) * 0.34, -0.08 + Math.sin(a) * 0.34); ctx.lineTo(Math.cos(a) * 0.44, -0.08 + Math.sin(a) * 0.44); }
+    ctx.stroke();
+  } else {                            // gem
+    ctx.fillStyle = '#ff5fd2';
+    ctx.beginPath(); ctx.moveTo(0, -0.36); ctx.lineTo(0.34, -0.06); ctx.lineTo(0, 0.38); ctx.lineTo(-0.34, -0.06); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd1f3';
+    ctx.beginPath(); ctx.moveTo(0, -0.36); ctx.lineTo(0.12, -0.06); ctx.lineTo(-0.12, -0.06); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawText(x, y, txt, size, color, align = 'center') {
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `bold ${Math.max(9, Math.round(size * T))}px ui-monospace, Menlo, Consolas, monospace`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+  ctx.fillText(txt, x * T, y * T);
+  ctx.restore();
+}
+
+function render() {
+  ctx.setTransform(dpr * T, 0, 0, dpr * T, 0, 0);
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, COLS, ROWS + HUD_ROWS);
+  const flash = G.state === 'levelclear' && Math.floor(G.stateTime * 5) % 2 === 1;
+  ctx.drawImage(flash ? mazeFlashImg : mazeImg, 0, 0, COLS, ROWS);
+
+  if (G.grid) drawDots();
+  if (G.bonus && G.bonus.life > 0) drawBonus(G.bonus);
+
+  const dying = G.state === 'dying';
+  const showGhosts = !(dying && G.stateTime > 0.5) && G.state !== 'levelclear';
+  if (ghosts && showGhosts) for (const g of ghosts) drawGhost(g);
+
+  if (player) {
+    if (dying) {
+      const k = Math.max(0, (G.stateTime - 0.5) / 1.1);
+      if (k < 1) {
+        if (themeKey === 'claude') drawBubbleHero(player.x, player.y, player.lastDir, 0.05 + 0.45 * k, 1 - k * 0.9);
+        else drawRetroHero(player.x, player.y, UP, 0.12 + 0.88 * k);
+      }
+    } else {
+      const moving = G.state === 'playing' && player.dir !== NONE;
+      const mouth = moving || G.state !== 'playing' ? 0.03 + 0.2 * Math.abs(Math.sin(player.anim * Math.PI)) : 0.14;
+      drawHero(player.x, player.y, player.dir === NONE ? player.lastDir : player.dir, G.state === 'ready' ? 0.12 : mouth);
+    }
+  }
+
+  for (const p of G.popups) drawText(p.x + 0.5, p.y + 0.5 - (1.2 - p.life) * 0.6, p.text, 0.5, theme.popup);
+
+  if (G.state === 'ready') drawText(9.5, 11.5, 'READY!', 0.8, theme.ready);
+  if (G.state === 'gameover') drawText(9.5, 11.5, 'GAME OVER', 0.8, theme.ghosts[0]);
+
+  // lives and level strip
+  ctx.setTransform(dpr * T, 0, 0, dpr * T, 0, 0);
+  const reserve = Math.min(Math.max(G.lives - 1, 0), 5);
+  for (let i = 0; i < reserve; i++) drawHero(0.2 + i * 1.05, ROWS + 0.2, RIGHT, 0.18, 0.75);
+  drawText(COLS - 0.3, ROWS + 0.7, 'LEVEL ' + G.level, 0.55, theme.text, 'right');
+}
+
+/* ---------- Layout ---------- */
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const header = document.querySelector('header'), hud = $('hud'), dpad = $('dpad'), footer = document.querySelector('footer');
+  const dpadH = getComputedStyle(dpad).display === 'none' ? 0 : dpad.offsetHeight + 10;
+  const used = header.offsetHeight + hud.offsetHeight + dpadH + footer.offsetHeight + 8;
+  const avW = Math.min(document.documentElement.clientWidth - 16, 600);
+  const avH = window.innerHeight - used;
+  T = Math.max(8, Math.floor(Math.min(avW / COLS, avH / (ROWS + HUD_ROWS))));
+  const w = COLS * T, h = Math.round((ROWS + HUD_ROWS) * T);
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  buildMaze();
+}
+
+/* ---------- Overlay ---------- */
+function showOverlay(html) { overlay.innerHTML = `<div class="card">${html}</div>`; overlay.classList.add('show'); }
+function hideOverlay() { overlay.classList.remove('show'); overlay.innerHTML = ''; }
+
+function showTitle() {
+  showOverlay(`<h2>CLAUDE-MAN</h2>
+    <p>Eat every dot. Dodge the ghosts.<br>Grab a power pellet and turn the tables.</p>
+    <div><button class="primary" data-act="play">Play</button></div>
+    <p class="hint">Arrows or WASD &middot; swipe or use the pad on phones<br>P pause &middot; M sound &middot; T switch theme</p>`);
+}
+
+/* ---------- Controls ---------- */
+function primaryAction() {
+  Sound.unlock();
+  if (G.state === 'title' || G.state === 'gameover') newGame();
+  else if (G.state === 'paused') togglePause();
+}
+
+function togglePause() {
+  if (G.state === 'playing' || G.state === 'ready') {
+    G.prevState = G.state; G.state = 'paused';
+    $('pauseBtn').textContent = 'Resume';
+    showOverlay(`<h2>PAUSED</h2><div><button class="primary" data-act="play">Resume</button></div><p class="hint">P or Enter to resume</p>`);
+  } else if (G.state === 'paused') {
+    G.state = G.prevState; hideOverlay();
+    $('pauseBtn').textContent = 'Pause';
+  }
+}
+
+function setDir(d) { if (player) player.nextDir = d; }
+
+function applyTheme() {
+  theme = THEMES[themeKey];
+  document.body.classList.toggle('claude', themeKey === 'claude');
+  document.querySelector('meta[name=theme-color]').setAttribute('content', theme.bg);
+  $('themeBtn').textContent = (themeKey === 'retro' ? 'Claude' : 'Retro') + ' theme';
+  $('themeBtn').title = 'Switch to the ' + (themeKey === 'retro' ? 'Claude' : 'Retro') + ' theme (T)';
+  localStorage.setItem('claudeman.theme', themeKey);
+  buildMaze();
+}
+function toggleTheme() { themeKey = themeKey === 'retro' ? 'claude' : 'retro'; applyTheme(); }
+
+function toggleSound() {
+  Sound.unlock();
+  Sound.muted = !Sound.muted;
+  localStorage.setItem('claudeman.muted', Sound.muted ? '1' : '0');
+  $('soundBtn').textContent = Sound.muted ? 'Muted' : 'Sound';
+}
+
+const KEYS = { ArrowUp: UP, ArrowLeft: LEFT, ArrowDown: DOWN, ArrowRight: RIGHT, w: UP, a: LEFT, s: DOWN, d: RIGHT, W: UP, A: LEFT, S: DOWN, D: RIGHT };
+window.addEventListener('keydown', e => {
+  if (KEYS[e.key]) { setDir(KEYS[e.key]); e.preventDefault(); return; }
+  if (e.key === 'Enter' || e.key === ' ') {
+    if (['title', 'gameover', 'paused'].includes(G.state)) { primaryAction(); e.preventDefault(); }
+    else if (e.key === ' ') e.preventDefault();
+    return;
+  }
+  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') togglePause();
+  else if (e.key === 'm' || e.key === 'M') toggleSound();
+  else if (e.key === 't' || e.key === 'T') toggleTheme();
+});
+
+// Swipe anywhere outside the buttons
+let swipe = null;
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  swipe = { x: e.clientX, y: e.clientY, moved: false };
+});
+document.addEventListener('pointermove', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) > 18) {
+    setDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : (dy > 0 ? DOWN : UP));
+    swipe.x = e.clientX; swipe.y = e.clientY; swipe.moved = true;
+  }
+});
+document.addEventListener('pointerup', () => { swipe = null; });
+document.addEventListener('pointercancel', () => { swipe = null; });
+
+document.querySelectorAll('#dpad button').forEach(b => {
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); Sound.unlock();
+    setDir({ up: UP, left: LEFT, down: DOWN, right: RIGHT }[b.dataset.dir]);
+  });
+});
+overlay.addEventListener('click', e => { if (e.target.closest('[data-act=play]')) primaryAction(); });
+$('themeBtn').addEventListener('click', toggleTheme);
+$('soundBtn').addEventListener('click', toggleSound);
+$('pauseBtn').addEventListener('click', () => { Sound.unlock(); togglePause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (G.state === 'playing' || G.state === 'ready')) togglePause(); });
+window.addEventListener('resize', resize);
+
+/* ---------- Boot ---------- */
+$('soundBtn').textContent = Sound.muted ? 'Muted' : 'Sound';
+loadLevel();
+resetActors();
+applyTheme();
+resize();
+showTitle();
+scoreStore.getBest().then(b => { G.best = b; updateHud(); });
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Test hook for automated checks; harmless in play.
+window.__claudeman = { G, get player() { return player; }, get ghosts() { return ghosts; },
+  run(seconds) { for (let i = 0; i < seconds * 60; i++) update(1 / 60); render(); } };
+})();
+</script>
+</body>
+</html>
